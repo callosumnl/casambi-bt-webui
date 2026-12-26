@@ -32,6 +32,7 @@ function fakeSource(snapshot: LightingSnapshot, options: { fail?: boolean } = {}
 
 /** Records the devices MatterLights creates, their pushed states, and lets a test send controller commands. */
 function fakeFactory() {
+  const calls: string[] = [];
   const devices = new Map<string, { descriptor: LightDescriptor; states: DeviceState[]; name: string; removed: boolean; handlers: DeviceHandlers; presses: Array<[number, SwitchTrigger]> }>();
   const factory: DeviceFactory = {
     async add(descriptor, initial, handlers) {
@@ -40,13 +41,14 @@ function fakeFactory() {
       return {
         push: async state => { record.states.push(state); },
         rename: async name => { record.name = name; },
-        remove: async () => { record.removed = true; devices.delete(descriptor.key); },
+        remove: async () => { calls.push(`remove ${descriptor.key}`); record.removed = true; devices.delete(descriptor.key); },
+        close: async () => { calls.push(`close ${descriptor.key}`); devices.delete(descriptor.key); },
         press: async (button, trigger) => { record.presses.push([button, trigger]); },
       };
     },
   };
   const last = (key: string) => devices.get(key)!.states.at(-1)!;
-  return { factory, devices, last };
+  return { factory, devices, last, calls };
 }
 
 const lightsFor = (store: LocalStore, source: LightingSource, now = () => Date.now()) => {
@@ -110,6 +112,19 @@ describe("Matter lights", () => {
     source.snapshot = fixture({ connected: false });
     await lights.sync();
     expect(last("unit:uuid-1")).toMatchObject({ reachable: false });
+  });
+
+  it("closes a lamp whose features changed instead of removing it, so it keeps its endpoint number", async () => {
+    const store = newStore(); const { source } = fakeSource(fixture()); const { factory, devices, calls } = fakeFactory();
+    const lights = lightsFor(store, source);
+    await lights.attach(factory);
+    const before = devices.get("unit:uuid-1")!.descriptor;
+    source.snapshot = { ...source.snapshot, units: source.snapshot.units.map(unit => unit.uuid === "uuid-1" ? { ...unit, capabilities: [{ type: "onoff", readOnly: false }] } : unit) };
+    await lights.sync();
+    expect(before.dimmable).toBe(true);
+    expect(devices.get("unit:uuid-1")!.descriptor.dimmable).toBe(false);
+    expect(calls).toContain("close unit:uuid-1");
+    expect(calls.filter(call => call.startsWith("remove"))).toEqual([]);
   });
 
   it("renames, removes, keeps its list apart from HomeKit's, and survives a restart", async () => {
