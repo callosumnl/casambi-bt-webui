@@ -116,10 +116,11 @@ export class MatterLights {
       await device?.device?.remove();
     }
     for (const descriptor of supported(change.rebuilt)) {
-      // A device type that changed (a lamp that started to dim) needs a new endpoint; it gets the same endpoint id.
+      // A device type that changed (a lamp that started to dim) needs a new endpoint. The old one is closed, not
+      // removed, so the new one keeps its endpoint number: with another number Google Home would lose the lamp.
       const device = this.devices.get(descriptor.key) ?? newDevice(descriptor);
       this.devices.set(descriptor.key, device);
-      await device.device?.remove();
+      await device.device?.close();
       device.descriptor = descriptor;
       device.device = null;
       device.pushed = null;

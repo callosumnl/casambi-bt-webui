@@ -33,7 +33,10 @@ export type DeviceHandlers = {
 export interface MatterDevice {
   push(state: DeviceState): Promise<void>;
   rename(name: string): Promise<void>;
+  /** Takes the device away for good, with its endpoint number. */
   remove(): Promise<void>;
+  /** Takes the device away to add it again with other features; it then gets the same endpoint number. */
+  close(): Promise<void>;
   /** A wall switch button press, passed on as Matter switch events; wall switches only. */
   press?(button: number, trigger: SwitchTrigger): Promise<void>;
 }
@@ -47,7 +50,7 @@ const KIND_PRODUCT = { unit: "Casambi lamp", group: "Casambi group", room: "Room
 export const toMatterLevel = (level: number) => Math.max(1, Math.min(254, Math.round((level / 255) * 254)));
 export const fromMatterLevel = (level: number) => Math.max(1, Math.min(255, Math.round((level / 254) * 255)));
 
-/** A stable endpoint id from the light's key; matter.js keeps the endpoint number by it, so controllers keep their setup. */
+/** A stable endpoint id from the light's key; matter.js keeps the endpoint number by it (until the endpoint is deleted), so controllers keep their setup. */
 export const endpointId = (key: string) => key.replace(/[^A-Za-z0-9]+/g, "-");
 /** Matter limits unique ids to 32 characters. */
 const uniqueId = (key: string) => createHash("sha256").update(key).digest("hex").slice(0, 32);
@@ -103,6 +106,7 @@ async function addWallSwitch(aggregator: Endpoint, descriptor: LightDescriptor, 
     push: state => all(endpoint => endpoint.set({ bridgedDeviceBasicInformation: { reachable: state.reachable } } as never)),
     rename: base => all(async endpoint => { const index = Array.from(buttons.values()).indexOf(endpoint); await endpoint.set({ bridgedDeviceBasicInformation: { nodeLabel: name(base, index) } } as never); }),
     remove: () => { stuck.forEach(timer => clearTimeout(timer)); return all(endpoint => endpoint.delete()); },
+    close: () => { stuck.forEach(timer => clearTimeout(timer)); return all(endpoint => endpoint.close()); },
     async press(button, trigger) {
       const endpoint = buttons.get(button);
       if (!endpoint) return;
@@ -185,6 +189,7 @@ export function endpointFactory(aggregator: Endpoint): DeviceFactory {
         } as never),
         rename: name => endpoint.set({ bridgedDeviceBasicInformation: { nodeLabel: name } } as never),
         remove: () => endpoint.delete(),
+        close: () => endpoint.close(),
       };
     },
   };
